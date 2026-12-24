@@ -1,4 +1,3 @@
-import duckdb
 import polars as pl
 from sklearn.datasets import fetch_openml
 
@@ -50,10 +49,49 @@ def import_to_duckdb(con):
     con.commit()
     return 0
 
+def create_clean_policy_table(con):
+    con.execute("""
+        CREATE OR REPLACE TABLE policy_clean AS
+        WITH sev_agg AS (
+            SELECT
+                CAST(IDpol AS BIGINT) AS IDpol,
+                COUNT(*) AS sev_claim_count,
+                SUM(ClaimAmount) AS loss_uncapped,
+                SUM(LEAST(ClaimAmount, 100000.0)) AS loss_capped_100k,
+                MAX(ClaimAmount) AS max_single_claim
+            FROM raw_sev
+            GROUP BY 1
+        )
+        SELECT
+            CAST(f.IDpol AS BIGINT) AS IDpol,
+            CAST(f.ClaimNb AS INTEGER) AS reported_claim_nb,
+            LEAST(CAST(f.Exposure AS DOUBLE), 1.0) AS exposure_capped,
+            CAST(f.Exposure AS DOUBLE) AS exposure_raw,
+            CAST(f.Area AS VARCHAR) AS Area,
+            CAST(f.VehPower AS INTEGER) AS VehPower,
+            CAST(f.VehAge AS INTEGER) AS VehAge,
+            CAST(f.DrivAge AS INTEGER) AS DrivAge,
+            CAST(f.BonusMalus AS INTEGER) AS BonusMalus,
+            CAST(f.VehBrand AS VARCHAR) AS VehBrand,
+            CAST(f.VehGas AS VARCHAR) AS VehGas,
+            CAST(f.Density AS DOUBLE) AS Density,
+            CAST(f.Region AS VARCHAR) AS Region,
+            COALESCE(s.sev_claim_count, 0) AS claim_count,
+            COALESCE(s.loss_uncapped, 0.0) AS loss_uncapped,
+            COALESCE(s.loss_capped_100k, 0.0) AS loss_capped_100k
+        FROM raw_freq f
+        LEFT JOIN sev_agg s
+            ON CAST(f.IDpol AS BIGINT) = s.IDpol
+        WHERE CAST(f.Exposure AS DOUBLE) > 0;
+    """)
+    con.commit()
+    return 0
+
 def ingest_procedure(con):
     create_freq_parquets()
     create_sev_parquets()
     import_to_duckdb(con)
+    create_clean_policy_table(con)
     return 0
 
 def main():
