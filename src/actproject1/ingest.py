@@ -14,14 +14,37 @@ def create_raw_parquet(data_key):
         pl.from_pandas(raw).write_parquet(parquet_path)
     return 0
 
-def ingest_procedure(con):
+def create_freq_parquets():
     data_key = "freq"
+    mlid = IGP[data_key]
     create_raw_parquet(data_key)
+    freq_raw = pl.read_parquet(f"data/raw/{data_key}_{mlid}.parquet")
+    #change the ID in freq_raw to int
+    freq_raw = freq_raw.cast({"IDpol" : pl.Int64})
+    #Create our own ID column indexed starting at 1
+    freq_raw = freq_raw.with_columns(
+        pl.int_range(1, pl.len() + 1).alias("ID")
+    )
+    freq_raw.write_parquet(f"data/processed/{data_key}.parquet")
 
+def create_sev_parquets():
     data_key = "sev"
+    mlid = IGP[data_key]
     create_raw_parquet(data_key)
+    sev_raw = pl.read_parquet(f"data/raw/{data_key}_{mlid}.parquet")
+    #Create our own ID column indexed starting at 1
+    sev_raw = sev_raw.with_columns(
+        pl.int_range(1, pl.len() + 1).alias("ID")
+    )
+    sev_raw.write_parquet(f"data/processed/{data_key}.parquet")
+
+def ingest_procedure(con):
+    create_freq_parquets()
+    create_sev_parquets()
+
 
 def main():
+    print("ingest.py working correctly")
     return 0
 
 if __name__ == "__main__":

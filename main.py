@@ -7,7 +7,7 @@ from actproject1.ingest import ingest_procedure as ingest
 ################
 
 #Database
-DB = ("data/duck1.duckdb", {"storage_compatibility_version": "v1.5.0"})
+DB = ("data/data.duckdb", {"storage_compatibility_version": "v1.5.0"})
 
 #Ingest Procedure. Changeto 0 zero to no run ingest procedure.
 #You may choose to do this if you've already created the database
