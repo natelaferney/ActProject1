@@ -26,6 +26,7 @@ def create_freq_parquets():
         pl.int_range(1, pl.len() + 1).alias("ID")
     )
     freq_raw.write_parquet(f"data/processed/{data_key}.parquet")
+    return 0
 
 def create_sev_parquets():
     data_key = "sev"
@@ -37,11 +38,23 @@ def create_sev_parquets():
         pl.int_range(1, pl.len() + 1).alias("ID")
     )
     sev_raw.write_parquet(f"data/processed/{data_key}.parquet")
+    return 0
+
+def import_to_duckdb(con):
+    con.execute("""
+        CREATE OR REPLACE TABLE raw_freq AS
+        SELECT * FROM read_parquet('data/processed/freq.parquet');
+
+        CREATE OR REPLACE TABLE raw_sev AS
+        SELECT * FROM read_parquet('data/processed/sev.parquet');""")
+    con.commit()
+    return 0
 
 def ingest_procedure(con):
     create_freq_parquets()
     create_sev_parquets()
-
+    import_to_duckdb(con)
+    return 0
 
 def main():
     print("ingest.py working correctly")

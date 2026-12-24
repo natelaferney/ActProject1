@@ -7,7 +7,7 @@ from actproject1.ingest import ingest_procedure as ingest
 ################
 
 #Database
-DB = ("data/data.duckdb", {"storage_compatibility_version": "v1.5.0"})
+DB = ("./data/data.duckdb", {"storage_compatibility_version": "v1.5.0"})
 
 #Ingest Procedure. Changeto 0 zero to no run ingest procedure.
 #You may choose to do this if you've already created the database
@@ -18,11 +18,9 @@ INGEST = 1
 def cleanup():
     folder = Path("./data")
 
-    for file_path in folder.glob("*.parquet"):
-        file_path.unlink(missing_ok=True)
-    
-    for file_path in folder.glob("*.duckdb"):
-        file_path.unlink(missing_ok=True)
+    for pattern in ("*.parquet", "*.duckdb", "*.duckdb.wal"):
+        for file_path in folder.glob(pattern):
+            file_path.unlink(missing_ok=True)
     
     return 0
 
@@ -33,11 +31,12 @@ def folder_setup():
 
 def main():
     folder_setup()
-    con = duckdb.connect(DB[0], config=DB[1])
     if INGEST:
         cleanup()
-        ingest(con)
-    con.close()
+    with duckdb.connect(DB[0], config=DB[1]) as con:
+        if INGEST:
+            print("INITIALIZING INGEST PROCEDURE\n")
+            ingest(con)
         
 
 if __name__ == "__main__":
