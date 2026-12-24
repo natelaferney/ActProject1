@@ -1,2 +1,2 @@
 def main() -> None:
-    print("Hello from actproject1!")
+    print("ANALYTICS PACKAGE INITIALIZED")

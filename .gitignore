@@ -6,5 +6,8 @@ dist/
 wheels/
 *.egg-info
 
+#Created Data
+/data/
+
 # Virtual environments
 .venv
