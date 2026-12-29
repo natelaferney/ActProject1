@@ -49,9 +49,9 @@ def import_to_duckdb(con):
     con.commit()
     return 0
 
-def create_clean_policy_table(con):
+def create_raw_policy_table(con):
     con.execute("""
-        CREATE OR REPLACE TABLE policy_clean AS
+        CREATE OR REPLACE TABLE agg_policy_raw AS
         WITH sev_agg AS (
             SELECT
                 CAST(IDpol AS BIGINT) AS IDpol,
@@ -81,7 +81,7 @@ def create_clean_policy_table(con):
             COALESCE(s.loss_capped_100k, 0.0) AS loss_capped_100k
         FROM raw_freq f
         LEFT JOIN sev_agg s
-            ON CAST(f.IDpol AS BIGINT) = s.IDpol
+            f.IDpol = s.IDpol
         WHERE CAST(f.Exposure AS DOUBLE) > 0;
     """)
     con.commit()
@@ -91,7 +91,7 @@ def ingest_procedure(con):
     create_freq_parquets()
     create_sev_parquets()
     import_to_duckdb(con)
-    create_clean_policy_table(con)
+    create_raw_policy_table(con)
     return 0
 
 def main():
