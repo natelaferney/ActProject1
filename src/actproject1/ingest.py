@@ -1,47 +1,122 @@
 import polars as pl
 from sklearn.datasets import fetch_openml
 
-IGP = {"freq" : 41214, "sev": 41215}
+IGP = {"policies" : 41214, "claims": 41215}
 
 def create_raw_parquet(data_key):
     mlid = IGP[data_key]
     raw = fetch_openml(data_id=mlid, as_frame=True).frame
-    parquet_path = f"data/raw/{data_key}_{mlid}.parquet"
-    if isinstance(raw, pl.DataFrame):
-        raw.write_parquet(parquet_path)
-    else:
-        pl.from_pandas(raw).write_parquet(parquet_path)
+    raw["IDpol"] = raw["IDpol"].astype(int)
+    raw["ID"] = raw.index
+    parquet_path = f"data/raw/{data_key}.parquet"
+    raw.to_parquet(parquet_path)
     return 0
 
 def create_freq_parquets():
-    data_key = "freq"
-    mlid = IGP[data_key]
+    data_key = "policies"
     create_raw_parquet(data_key)
-    freq_raw = pl.read_parquet(f"data/raw/{data_key}_{mlid}.parquet")
-    #change the ID in freq_raw to int
-    freq_raw = freq_raw.cast({"IDpol" : pl.Int64})
-    freq_raw.write_parquet(f"data/processed/{data_key}.parquet")
     return 0
 
 def create_sev_parquets():
-    data_key = "sev"
-    mlid = IGP[data_key]
+    data_key = "claims"
     create_raw_parquet(data_key)
-    sev_raw = pl.read_parquet(f"data/raw/{data_key}_{mlid}.parquet")
-    sev_raw.write_parquet(f"data/processed/{data_key}.parquet")
     return 0
 
-def import_to_duckdb(con):
-    con.execute("""
-        CREATE OR REPLACE TABLE raw_freq AS
-        SELECT * FROM read_parquet('data/processed/freq.parquet');
 
-        CREATE OR REPLACE TABLE raw_sev AS
-        SELECT * FROM read_parquet('data/processed/sev.parquet');""")
+def import_raw_to_duckdb(con):
+    con.execute("""
+        CREATE OR REPLACE TABLE raw_policies AS
+        SELECT * FROM read_parquet('data/raw/policies.parquet');
+
+        CREATE OR REPLACE TABLE raw_claims AS
+        SELECT * FROM read_parquet('data/raw/claims.parquet');""")
     con.commit()
     return 0
 
-def create_raw_policy_table(con):
+def create_data_waterfall_table(con):
+    con.execute("""CREATE OR REPLACE TABLE waterfall (
+                CleaningStep VARCHAR NOT NULL,
+                RowsRemovedPolicies INT NOT NULL,
+                RowsRemovedClaims INT NOT NULL,
+                ExposureRemoved DOUBLE NOT NULL,
+                IncurredLossRemoved DOUBLE NOT NULL);"""
+    )
+    con.commit()
+    return 0
+
+def data_waterfall_table(con):
+
+    con.execute("SELECT ID FROM raw_policies;")
+    all_policies = set([x[0] for x in con.fetchall()])
+    policies_so_far = all_policies
+    con.execute("SELECT ID FROM raw_claims;")
+    all_claims = set([x[0] for x in con.fetchall()])
+    claims_so_far = all_claims
+
+    create_data_waterfall_table(con)
+
+    #Find missing claims and policies
+    con.execute("""SELECT ID FROM raw_policies WHERE IDpol IS NULL;""")
+    missing_policy_id = set([x[0] for x in con.fetchall()])
+    policies_so_far = policies_so_far - missing_policy_id
+
+    con.execute("""SELECT ID FROM raw_claims WHERE IDpol IS NULL OR ClaimAmount IS NULL;""")
+    missing_claim_id = set([x[0] for x in con.fetchall()])
+    claims_so_far = claims_so_far - missing_claim_id
+
+    rows_removed = len(missing_policy_id)
+    con.execute("""SELECT COALESCE(SUM(Exposure),0.0) FROM raw_policies WHERE IDpol IS NULL;""")
+    exp_sum = con.fetchone()[0]
+    params = ("Drop Missing Policy IDs", rows_removed, 0, exp_sum, 0.0)
+    con.execute("""INSERT INTO waterfall VALUES (?,?,?,?,?);""",params)
+
+    rows_removed = len(missing_claim_id)
+    con.execute("""SELECT COALESCE(SUM(ClaimAmount), 0.0) FROM raw_claims WHERE IDpol IS NULL OR ClaimAmount IS NULL;""")
+    loss_sum = con.fetchone()[0]
+    params = ("Drop Missing Claim IDs or Missing Claim Amounts", 0, rows_removed, 0.0, loss_sum)
+    con.execute("""INSERT INTO waterfall VALUES (?,?,?,?,?);""",params)
+
+    #Check for orphaned policies
+    con.execute("""SELECT ID FROM raw_claims WHERE IDpol NOT IN (SELECT IDpol FROM raw_policies);""")
+    orphaned_claims = set([x[0] for x in con.fetchall()])
+    orphaned_claims = orphaned_claims - missing_policy_id
+    rows_removed = len(orphaned_claims)
+    con.execute("""SELECT COALESCE(SUM(ClaimAmount), 0.0) FROM raw_claims WHERE IDpol NOT IN (SELECT IDpol FROM raw_policies);""")
+    loss_sum = con.fetchone()[0]
+    params = ("Remove Orphaned Policy Claims", 0, rows_removed, 0.0, loss_sum)
+    con.execute("""INSERT INTO waterfall VALUES (?,?,?,?,?);""",params)
+    claims_so_far = claims_so_far - orphaned_claims
+
+    #Check for policies with exposure zero
+    con.execute("""SELECT ID FROM raw_policies WHERE Exposure=0.0;""")
+    exposure_0_policies = set([x[0] for x in con.fetchall()])
+    exposure_0_policies = exposure_0_policies - missing_policy_id
+    rows_removed_policies = len(exposure_0_policies)
+    con.execute("""SELECT ID FROM raw_claims WHERE IDpol IN (SELECT IDpol FROM raw_policies WHERE Exposure=0.0);""")
+    #remove claims where the policy has exposure 0. I need to check if this is the correct procedure
+    exposure_0_claims = set([x[0] for x in con.fetchall()])
+    exposure_0_claims = exposure_0_claims - missing_claim_id
+    rows_removed_claims = len(exposure_0_claims)
+    con.execute("""SELECT COALESCE(SUM(ClaimAmount), 0.0) FROM raw_claims WHERE IDpol IN (SELECT IDpol FROM raw_policies WHERE Exposure=0.0);""")
+    loss_sum = con.fetchone()[0]
+    params = ("Remove Policies/Claims With Exposure 0", rows_removed_policies, rows_removed_claims, 0.0, loss_sum)
+    con.execute("""INSERT INTO waterfall VALUES (?,?,?,?,?);""",params)
+    policies_so_far = policies_so_far - exposure_0_policies
+    claims_so_far = claims_so_far - exposure_0_claims
+    
+    df = pl.DataFrame({"ID": list(all_policies - policies_so_far)})
+    con.execute("CREATE OR REPLACE TABLE PoliciesToRemove (ID INT NOT NULL);")
+    con.execute("INSERT INTO PoliciesToRemove SELECT * FROM df;")
+    
+    df = pl.DataFrame({"ID": list(all_claims - claims_so_far)})
+    con.execute("CREATE OR REPLACE TABLE ClaimsToRemove (ID INT NOT NULL);")
+    con.execute("INSERT INTO ClaimsToRemove SELECT * FROM df;")
+
+    con.commit()
+    
+    return 0
+
+def create_agg_policy_raw_table(con):
     con.execute("""
         CREATE OR REPLACE TABLE agg_policy_raw AS
         WITH sev_agg AS (
@@ -51,7 +126,7 @@ def create_raw_policy_table(con):
                 SUM(ClaimAmount) AS loss_uncapped,
                 SUM(LEAST(ClaimAmount, 100000.0)) AS loss_capped_100k,
                 MAX(ClaimAmount) AS max_single_claim
-            FROM raw_sev
+            FROM raw_claims
             GROUP BY 1
         )
         SELECT
@@ -71,10 +146,9 @@ def create_raw_policy_table(con):
             COALESCE(s.sev_claim_count, 0) AS claim_count,
             COALESCE(s.loss_uncapped, 0.0) AS loss_uncapped,
             COALESCE(s.loss_capped_100k, 0.0) AS loss_capped_100k
-        FROM raw_freq f
+        FROM raw_policies f
         LEFT JOIN sev_agg s
-        ON    f.IDpol = s.IDpol
-        WHERE CAST(f.Exposure AS DOUBLE) > 0;
+        ON    f.IDpol = s.IDpol;
     """)
     con.commit()
     return 0
@@ -82,8 +156,10 @@ def create_raw_policy_table(con):
 def ingest_procedure(con):
     create_freq_parquets()
     create_sev_parquets()
-    import_to_duckdb(con)
-    create_raw_policy_table(con)
+    import_raw_to_duckdb(con)
+    create_agg_policy_raw_table(con)
+    data_waterfall_table(con)
+    
     return 0
 
 def main():

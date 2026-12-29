@@ -15,10 +15,16 @@ INGEST = 1
 
 ##################
 
+PARAMS = {}
+PARAMS["maxExposure"] = 10**5
+PARAMS["maxClaims"] = 4
+
+####################
+
 def cleanup():
     folder = Path("./data")
-
-    for pattern in ("*.parquet", "*.duckdb", "*.duckdb.wal"):
+    patterns = ("raw/*.parquet", "processed/*.parquet", "*.duckdb", "*.duckdb.wal")
+    for pattern in patterns:
         for file_path in folder.glob(pattern):
             file_path.unlink(missing_ok=True)
     
@@ -37,6 +43,7 @@ def main():
         if INGEST:
             print("INITIALIZING INGEST PROCEDURE\n")
             ingest(con)
+        
         
 
 if __name__ == "__main__":
