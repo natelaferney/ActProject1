@@ -81,7 +81,7 @@ def create_raw_policy_table(con):
             COALESCE(s.loss_capped_100k, 0.0) AS loss_capped_100k
         FROM raw_freq f
         LEFT JOIN sev_agg s
-            f.IDpol = s.IDpol
+        ON    f.IDpol = s.IDpol
         WHERE CAST(f.Exposure AS DOUBLE) > 0;
     """)
     con.commit()
