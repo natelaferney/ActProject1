@@ -116,6 +116,31 @@ def data_waterfall_table(con):
     
     return 0
 
+def clean_tables(con):
+    con.execute("""SELECT ID FROM ClaimsToRemove;""")
+    dog = [x[0] for x in con.fetchall()]
+    claims_df = pl.DataFrame({"ID": dog})
+    con.execute("""SELECT ID FROM PoliciesToRemove;""")
+    dog = [x[0] for x in con.fetchall()]
+    policies_df = pl.DataFrame({"ID": dog})
+    
+    con.execute("""
+    CREATE TABLE claims AS
+    SELECT raw_claims.* 
+    FROM raw_claims
+    WHERE raw_claims.ID NOT IN (SELECT claims_df.ID FROM claims_df);
+    """)
+
+    con.execute("""
+    CREATE TABLE policies AS
+    SELECT raw_policies.*
+    FROM raw_policies
+    WHERE raw_policies.ID NOT IN (SELECT policies_df.ID FROM policies_df);
+    """)
+
+    con.commit()
+
+
 def create_agg_policy_raw_table(con):
     con.execute("""
         CREATE OR REPLACE TABLE agg_policy_raw AS
@@ -157,8 +182,9 @@ def ingest_procedure(con):
     create_freq_parquets()
     create_sev_parquets()
     import_raw_to_duckdb(con)
-    create_agg_policy_raw_table(con)
+    #create_agg_policy_raw_table(con)
     data_waterfall_table(con)
+    clean_tables(con)
     
     return 0
 
