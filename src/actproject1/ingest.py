@@ -141,7 +141,7 @@ def clean_tables(con):
     con.commit()
 
 
-def create_agg_policy_raw_table(con):
+def create_agg_policy_table(con):
     con.execute("""
         CREATE OR REPLACE TABLE agg_policy_raw AS
         WITH sev_agg AS (
@@ -151,7 +151,7 @@ def create_agg_policy_raw_table(con):
                 SUM(ClaimAmount) AS loss_uncapped,
                 SUM(LEAST(ClaimAmount, 100000.0)) AS loss_capped_100k,
                 MAX(ClaimAmount) AS max_single_claim
-            FROM raw_claims
+            FROM claims
             GROUP BY 1
         )
         SELECT
@@ -171,7 +171,7 @@ def create_agg_policy_raw_table(con):
             COALESCE(s.sev_claim_count, 0) AS claim_count,
             COALESCE(s.loss_uncapped, 0.0) AS loss_uncapped,
             COALESCE(s.loss_capped_100k, 0.0) AS loss_capped_100k
-        FROM raw_policies f
+        FROM policies f
         LEFT JOIN sev_agg s
         ON    f.IDpol = s.IDpol;
     """)
@@ -182,9 +182,9 @@ def ingest_procedure(con):
     create_freq_parquets()
     create_sev_parquets()
     import_raw_to_duckdb(con)
-    #create_agg_policy_raw_table(con)
     data_waterfall_table(con)
     clean_tables(con)
+    create_agg_policy_table(con)
     
     return 0
 
